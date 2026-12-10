@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>Radar busca tions</title>
+<meta name="claude:search" content="Radar per trobar tions de Nadal amagats. Enganxes un enllaç de Google Maps i, amb el GPS i la brúixola del mòbil, mostra la direcció i la distància a l'objectiu, amb pip pip i vibració. Semblant a un joc de geocaching o a un radar de Bola de Drac.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2b1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Radar tions">
+<style>
+:root{--bg:#0b2b1a;--panel:#12402a;--g:#7dff9a;--g2:#2fbf5b;--o:#ff9a1f;--t:#d8ffe3;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--t);font-family:"Trebuchet MS",system-ui,sans-serif}
+.wrap{max-width:460px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+h1{margin:4px 0;font-size:18px;letter-spacing:3px;text-align:center;color:var(--o);text-transform:uppercase}
+.dev{background:var(--panel);border:3px solid var(--o);border-radius:28px;padding:14px;box-shadow:0 0 0 4px #000 inset}
+canvas{width:100%;aspect-ratio:1;display:block;border-radius:50%;background:#031a0e;border:4px solid #000}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;padding:11px;border-radius:10px;border:2px solid var(--g2);background:#031a0e;color:var(--t);font-size:15px}
+button{padding:11px 14px;border-radius:10px;border:0;background:var(--o);color:#2a1500;font-weight:700;font-size:15px}
+button.sec{background:var(--g2);color:#032010}
+.stat{display:flex;justify-content:space-between;margin-top:10px;font-size:14px}
+#dist{font-size:34px;font-weight:700;color:var(--g);text-align:center;margin-top:8px;font-variant-numeric:tabular-nums}
+#msg{font-size:13px;text-align:center;min-height:18px;color:#ffd9a0}
+small{opacity:.75;line-height:1.4;display:block}
+.found{animation:fl .5s infinite alternate}
+@keyframes fl{to{background:#2a6b00}}
+#mapov{position:fixed;inset:0;z-index:999;display:none;background:#031a0e}
+#map{position:absolute;inset:0;z-index:0}
+#mbar{position:absolute;left:0;right:0;bottom:0;z-index:1000;display:flex;gap:8px;align-items:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(11,43,26,.96)}
+#mhint{flex:1;font-size:13px}
+button:disabled{opacity:.45}
+</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+</head>
+<body>
+<div class="wrap">
+<h1>Radar busca tions</h1>
+<div class="dev" id="dev">
+<canvas id="c"></canvas>
+<div id="dist">— m</div>
+<div class="stat"><span id="brg">Rumb: —</span><span id="acc">GPS: —</span></div>
+</div>
+<div id="msg"></div>
+<div class="row"><input id="url" placeholder="Enganxa l'enllaç de Google Maps o lat, lng"><button id="set" class="sec">OK</button></div>
+<div class="row"><button id="pickmap" class="sec" style="flex:1">🗺️ Tria el punt al mapa</button></div>
+<div class="row"><button id="go" style="flex:1">▶ Activa el radar</button><button id="mute" class="sec">🔊</button></div>
+<small>Enllaços curts (maps.app.goo.gl) no es poden llegir: obre'ls al navegador i copia l'URL llarg, o mantén premut un punt a Google Maps i copia les coordenades. Per instal·lar-la: menú del navegador → «Afegeix a la pantalla d'inici».</small>
+</div>
+<div id="mapov"><div id="map"></div><div id="mbar"><span id="mhint">Toca el mapa per triar el punt</span><button id="mme" class="sec">📍 Jo</button><button id="mok" disabled>Confirma</button><button id="mx" class="sec">✕</button></div></div>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var cv=$('c'),ctx=cv.getContext('2d'),target=null,pos=null,heading=0,hOk=false,on=false,mute=false,actx=null,sweep=0,beepT=null,vibT=0,found=false;
+try{var s=localStorage.getItem('radarTarget');if(s){target=JSON.parse(s);$('url').value=target.lat+', '+target.lng}}catch(e){}
+function parse(t){
+ t=decodeURIComponent(t||'');var m,N='(-?\\d+(?:\\.\\d+)?)';
+ var rx=[new RegExp('!3d'+N+'!4d'+N),new RegExp('@'+N+','+N),new RegExp('[?&](?:q|ll|query|destination|center)='+N+'[,+ ]+'+N),new RegExp('^\\s*'+N+'\\s*[,; ]\\s*'+N+'\\s*$')];
+ for(var i=0;i<rx.length;i++){m=t.match(rx[i]);if(m){var a=+m[1],b=+m[2];if(Math.abs(a)<=90&&Math.abs(b)<=180)return{lat:a,lng:b}}}
+ return null}
+$('set').onclick=function(){
+ var p=parse($('url').value);
+ if(!p){$('msg').textContent='No trobo coordenades. Fes servir l\'URL llarg de Google Maps o "lat, lng".';return}
+ target=p;found=false;try{localStorage.setItem('radarTarget',JSON.stringify(p))}catch(e){}
+ $('msg').textContent='Objectiu fixat: '+p.lat.toFixed(5)+', '+p.lng.toFixed(5)};
+var R=6371000,rad=Math.PI/180;
+function dist(a,b){var dl=(b.lat-a.lat)*rad,dn=(b.lng-a.lng)*rad,x=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dn/2)*Math.sin(dn/2);return 2*R*Math.asin(Math.sqrt(x))}
+function bear(a,b){var y=Math.sin((b.lng-a.lng)*rad)*Math.cos(b.lat*rad),x=Math.cos(a.lat*rad)*Math.sin(b.lat*rad)-Math.sin(a.lat*rad)*Math.cos(b.lat*rad)*Math.cos((b.lng-a.lng)*rad);return(Math.atan2(y,x)/rad+360)%360}
+function fmt(d){return d<1000?Math.round(d)+' m':(d/1000).toFixed(d<10000?2:1)+' km'}
+function onOri(e){
+ var h=null;
+ if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
+ else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
+ else if(e.alpha!=null&&!hOk)h=(360-e.alpha)%360;
+ if(h==null)return;
+ if(!hOk){heading=h;hOk=true}else{var d=((h-heading+540)%360)-180;heading=(heading+d*0.25+360)%360}}
+function beep(f,v){
+ if(!actx)return;try{if(actx.state!=='running')actx.resume();
+ var o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime;o.type='square';o.frequency.value=f;
+ g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(0.01,v*0.5),t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.14);
+ o.connect(g);g.connect(actx.destination);o.start(t);o.stop(t+0.15)}catch(e){}}
+function beepLoop(){
+ clearTimeout(beepT);if(!on)return;
+ var d=target&&pos?dist(pos,target):null,wait=900;
+ if(d!=null){var pr=Math.max(0,Math.min(1,1-Math.log(Math.max(d,3)/3)/Math.log(3000/3)));wait=1300-1150*pr;
+  if(!mute)beep(500+1100*pr,0.3+0.6*pr);
+  if(navigator.vibrate&&d<25&&Date.now()-vibT>wait){vibT=Date.now();try{navigator.vibrate(d<10?[120,60,120]:60)}catch(e){}}}
+ beepT=setTimeout(beepLoop,wait)}
+function start(){
+ if(!navigator.geolocation){$('msg').textContent='Aquest navegador no té GPS.';return}
+ try{actx=new(window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
+ try{var sl=document.createElement('audio');sl.src='data:audio/wav;base64,UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';sl.loop=true;sl.setAttribute('playsinline','');sl.play().catch(function(){});window._sl=sl}catch(e){}
+ beep(900,0.6);
+ var ask=window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission?DeviceOrientationEvent.requestPermission():Promise.resolve('granted');
+ ask.then(function(r){
+  if(r!=='granted'){$('msg').textContent='Cal permís de brúixola.';return}
+  window.addEventListener('deviceorientationabsolute',onOri,true);
+  window.addEventListener('deviceorientation',onOri,true);
+  navigator.geolocation.watchPosition(function(p){pos={lat:p.coords.latitude,lng:p.coords.longitude};$('acc').textContent='GPS: ±'+Math.round(p.coords.accuracy)+' m';$('msg').textContent=''},
+   function(e){$('msg').textContent='GPS no disponible ('+e.message+'). Si és dins d\'un marc, obre l\'enllaç de la pàgina directament.'},{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+  on=true;$('go').textContent='Radar actiu';beepLoop();
+  setTimeout(function(){if(!hOk)$('msg').textContent='Sense dades de brúixola: el radar no girarà. Prova-ho al mòbil.'},4000);
+ }).catch(function(){$('msg').textContent='No s\'ha pogut activar la brúixola.'})}
+$('go').onclick=start;
+$('mute').onclick=function(){mute=!mute;$('mute').textContent=mute?'🔇':'🔊'};
+var map=null,mk=null,me=null,pick=null;
+function loadLeaflet(cb){
+ if(window.L)return cb();
+ var l=document.createElement('link');l.rel='stylesheet';l.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.appendChild(l);
+ var sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';sc.onload=cb;
+ sc.onerror=function(){$('mapov').style.display='none';$('msg').textContent='No s ha pogut carregar el mapa. Cal connexio a internet.'};
+ document.head.appendChild(sc)}
+function pinIcon(){return L.divIcon({className:'',html:'<div style="font-size:30px;line-height:30px">📍</div>',iconSize:[30,30],iconAnchor:[15,30]})}
+function putPick(ll){
+ pick={lat:ll.lat,lng:ll.lng};
+ if(mk)mk.setLatLng(ll);else mk=L.marker(ll,{icon:pinIcon()}).addTo(map);
+ $('mok').disabled=false;$('mhint').textContent=pick.lat.toFixed(5)+', '+pick.lng.toFixed(5)}
+function showMe(la,ln,center){
+ if(me)me.setLatLng([la,ln]);else me=L.circleMarker([la,ln],{radius:8,color:'#fff',weight:3,fillColor:'#2a7fff',fillOpacity:1}).addTo(map);
+ if(center)map.setView([la,ln],17)}
+function locate(center){
+ if(pos){showMe(pos.lat,pos.lng,center);return}
+ if(!navigator.geolocation)return;
+ navigator.geolocation.getCurrentPosition(function(p){showMe(p.coords.latitude,p.coords.longitude,center)},function(){$('mhint').textContent='No puc obtenir la teva ubicacio. Toca el mapa igualment.'},{enableHighAccuracy:true,timeout:15000})}
+$('pickmap').onclick=function(){
+ $('mapov').style.display='block';
+ loadLeaflet(function(){
+  if(!map){
+   map=L.map('map').setView(target?[target.lat,target.lng]:[41.4,1.5],target?16:8);
+   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+   map.on('click',function(e){putPick(e.latlng)});
+   if(target)putPick({lat:target.lat,lng:target.lng});
+  }
+  map.invalidateSize();locate(!target&&!pick)})};
+$('mme').onclick=function(){locate(true)};
+$('mx').onclick=function(){$('mapov').style.display='none'};
+$('mok').onclick=function(){
+ if(!pick)return;target={lat:pick.lat,lng:pick.lng};found=false;
+ try{localStorage.setItem('radarTarget',JSON.stringify(target))}catch(e){}
+ $('url').value=target.lat.toFixed(7)+', '+target.lng.toFixed(7);
+ $('msg').textContent='Objectiu fixat. Activa el radar!';$('mapov').style.display='none'};
+function drawTio(x,y,k){
+ ctx.fillStyle='#4a2a10';ctx.fillRect(x-5*k,y+3*k,3*k,5*k);ctx.fillRect(x+2*k,y+3*k,3*k,5*k);
+ ctx.fillStyle='#9a6428';ctx.beginPath();ctx.ellipse(x,y,10*k,5.5*k,0,0,7);ctx.fill();
+ ctx.fillStyle='#d11a1a';ctx.beginPath();ctx.moveTo(x-12*k,y-1*k);ctx.quadraticCurveTo(x-9*k,y-11*k,x-3*k,y-3*k);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x-8*k,y,1.3*k,0,7);ctx.arc(x-5*k,y,1.3*k,0,7);ctx.fill();
+ ctx.fillStyle='#000';ctx.beginPath();ctx.arc(x-8*k,y,.6*k,0,7);ctx.arc(x-5*k,y,.6*k,0,7);ctx.fill();
+ ctx.strokeStyle='#000';ctx.lineWidth=.8*k;ctx.beginPath();ctx.arc(x-6.5*k,y+1.5*k,1.8*k,.2,Math.PI-.2);ctx.stroke()}
+function draw(){
+ var dpr=window.devicePixelRatio||1,w=cv.clientWidth;if(cv.width!==w*dpr){cv.width=cv.height=w*dpr}
+ var c=cv.width/2,r=c*0.94;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
+ ctx.translate(c,c);ctx.strokeStyle='#2fbf5b';ctx.lineWidth=dpr*1.5;
+ for(var i=1;i<=4;i++){ctx.globalAlpha=0.5;ctx.beginPath();ctx.arc(0,0,r*i/4,0,7);ctx.stroke()}
+ ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(r,0);ctx.moveTo(0,-r);ctx.lineTo(0,r);ctx.stroke();
+ sweep=(sweep+0.03)%(Math.PI*2);ctx.save();ctx.rotate(sweep);
+ var g=ctx.createLinearGradient(0,0,r,0);g.addColorStop(0,'rgba(125,255,154,.5)');g.addColorStop(1,'rgba(125,255,154,0)');
+ ctx.globalAlpha=1;ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,r,-0.5,0);ctx.fill();ctx.restore();
+ ctx.globalAlpha=1;ctx.fillStyle='#7dff9a';ctx.beginPath();ctx.arc(0,0,dpr*4,0,7);ctx.fill();
+ ctx.fillStyle='#7dff9a';ctx.font=(12*dpr)+'px sans-serif';ctx.textAlign='center';ctx.fillText('N',Math.sin(-heading*rad)*r*0.9,-Math.cos(-heading*rad)*r*0.9+4*dpr);
+ if(target&&pos){
+  var d=dist(pos,target),b=bear(pos,target),rel=(b-heading)*rad;
+  var ranges=[25,100,500,2000,10000,50000,300000],rg=ranges[ranges.length-1];
+  for(var k=0;k<ranges.length;k++){if(d<=ranges[k]){rg=ranges[k];break}}
+  var f=Math.min(d/rg,1)*r*0.95,x=Math.sin(rel)*f,y=-Math.cos(rel)*f;
+  var pulse=0.5+0.5*Math.sin(Date.now()/200);
+  ctx.fillStyle='rgba(255,80,60,'+(0.25+0.25*pulse)+')';ctx.beginPath();ctx.arc(x,y,dpr*(14+6*pulse),0,7);ctx.fill();
+  drawTio(x,y,dpr*1.4);
+  ctx.fillStyle='#7dff9a';ctx.font=(11*dpr)+'px sans-serif';ctx.fillText(fmt(rg),0,r*0.5+0);
+  $('dist').textContent=fmt(d);$('brg').textContent='Rumb: '+Math.round(b)+'°';
+  if(d<8&&!found){found=true;$('dev').classList.add('found');$('msg').textContent='🎄 Has trobat el tió!';if(navigator.vibrate)try{navigator.vibrate([300,100,300,100,600])}catch(e){}}
+  if(d>=15&&found){found=false;$('dev').classList.remove('found');$('msg').textContent=''}
+ }
+ requestAnimationFrame(draw)}
+draw();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});
+})();
+</script>
+</body>
+</html>
